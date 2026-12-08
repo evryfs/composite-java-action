@@ -1,0 +1,63 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: ['17', '21', '25']
+        maven-version: ['3.9.16', '3.9.9']
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Run the action
+      uses: ./
+      with:
+        java-version: ${{ matrix.java-version }}
+        maven-version: ${{ matrix.maven-version }}
+
+    - name: Verify Java and Maven versions
+      env:
+        EXPECTED_JAVA: ${{ matrix.java-version }}
+        EXPECTED_MAVEN: ${{ matrix.maven-version }}
+      run: .github/scripts/verify-versions.sh
+
+  defaults-and-cache:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    # The cache input needs a pom.xml for its cache key; an empty project is enough.
+    - name: Create a minimal pom.xml
+      run: |
+        cat > pom.xml <<'EOF'
+        <project xmlns="http://maven.apache.org/POM/4.0.0">
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>test</groupId>
+          <artifactId>test</artifactId>
+          <version>1</version>
+          <packaging>pom</packaging>
+        </project>
+        EOF
+
+    - name: Run the action with default Maven version and cache
+      uses: ./
+      with:
+        java-version: '25'
+        cache: 'true'
+
+    - name: Verify Java and Maven versions
+      env:
+        EXPECTED_JAVA: '25'
+        EXPECTED_MAVEN: '3.9.16'
+      run: .github/scripts/verify-versions.sh

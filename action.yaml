@@ -1,16 +1,17 @@
 name: Composite java action
-description: Setup JDK and maven
+description: Setup JDK and Maven
 inputs:
   distribution:
     description: Which JDK to use
+    required: false
     default: temurin
   java-version:
     description: Major version of JDK
     required: true
   maven-version:
     description: Version of Maven to use
-    required: true
-    default: 3.9.5
+    required: false
+    default: 3.9.16
   overwrite-settings:
     description: Overwrite settings.xml
     required: false
@@ -24,15 +25,51 @@ runs:
   using: "composite"
   steps:
   - name: Setup java
-    if: ${{ inputs.cache }}
-    uses: actions/setup-java@v4.5.0
+    uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
     with:
       distribution: ${{ inputs.distribution }}
       overwrite-settings: ${{ inputs.overwrite-settings }}
       java-version: ${{ inputs.java-version }}
       cache: ${{ inputs.cache == 'true' && 'maven' || '' }}
 
+  # Maven is downloaded from the Apache archive and verified against its published SHA-512 checksum,
+  # so no third-party action is involved. It is kept in the runner's tool cache between jobs.
   - name: Set up Maven
-    uses: stCarolas/setup-maven@v5
-    with:
-      maven-version: ${{ inputs.maven-version }}
+    shell: bash
+    env:
+      MAVEN_VERSION: ${{ inputs.maven-version }}
+    run: |
+      set -euo pipefail
+      if [[ -z "${MAVEN_VERSION}" ]]; then
+        echo "::error::maven-version is empty; leave it out to use the default"
+        exit 1
+      fi
+      maven_home="${RUNNER_TOOL_CACHE}/maven/${MAVEN_VERSION}/${RUNNER_ARCH}"
+      if [[ ! -x "${maven_home}/bin/mvn" ]]; then
+        echo "Installing Maven ${MAVEN_VERSION}"
+        archive="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+        base_url="https://archive.apache.org/dist/maven/maven-${MAVEN_VERSION%%.*}/${MAVEN_VERSION}/binaries"
+        work_dir="$(mktemp -d)"
+        curl -fsSL --retry 3 -o "${work_dir}/${archive}" "${base_url}/${archive}"
+        expected="$(curl -fsSL --retry 3 "${base_url}/${archive}.sha512" | cut -d ' ' -f 1)"
+        if command -v sha512sum > /dev/null; then
+          actual="$(sha512sum "${work_dir}/${archive}" | cut -d ' ' -f 1)"
+        else
+          actual="$(shasum -a 512 "${work_dir}/${archive}" | cut -d ' ' -f 1)"
+        fi
+        if [[ "${actual}" != "${expected}" ]]; then
+          echo "::error::SHA-512 checksum mismatch for ${archive}"
+          exit 1
+        fi
+        mkdir -p "${work_dir}/maven" "$(dirname "${maven_home}")"
+        tar -xzf "${work_dir}/${archive}" --strip-components=1 -C "${work_dir}/maven"
+        # Move into place in one step, so a parallel job never sees a half-extracted Maven.
+        mv "${work_dir}/maven" "${maven_home}" 2> /dev/null || test -x "${maven_home}/bin/mvn"
+        rm -rf "${work_dir}"
+      fi
+      echo "MAVEN_HOME=${maven_home}" >> "${GITHUB_ENV}"
+      echo "${maven_home}/bin" >> "${GITHUB_PATH}"
+
+  - name: Show Java and Maven versions
+    shell: bash
+    run: mvn -v
